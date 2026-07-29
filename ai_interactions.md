@@ -6,19 +6,34 @@
 
 ## Agent Workflow (SF7)
 
-> Document your experience using an AI agent (e.g., Cursor Agent, Claude, Copilot) to make multi-step changes autonomously.
+> PawPal+ ships a built-in agentic workflow: a natural-language "PawPal Assistant"
+> (`pawpal_agent.py`) where a Claude model plans pet care by calling tools that
+> wrap the existing `Owner`/`Pet`/`Task`/`Calendar` methods.
 
-**What task did you give the agent?**
+**What task do you give the agent?**
 
-<!-- Describe the goal you asked the agent to accomplish -->
+A plain-English request, e.g. *"Add a 20-minute high-priority morning walk for
+Bruno and feeding, then build my plan."* The agent decides which tools to call
+and in what order to satisfy it.
 
-**What did the agent do?**
+**What does the agent do?**
 
-<!-- List the steps the agent took (files edited, commands run, etc.) -->
+It runs a manual tool-use loop (`PawPalAgent.run`): it sends the request to Claude
+along with five tool definitions — `add_pet`, `add_task`, `list_tasks`,
+`mark_task_done`, and `build_daily_plan` — executes each tool the model requests
+(each is a thin wrapper over an existing scheduler method), feeds the results
+back, and repeats until the model stops calling tools. It then returns a
+natural-language reply plus a transcript of every tool call. No new scheduling
+logic lives in the agent; `Calendar` remains the single source of truth.
 
-**What did you have to verify or fix manually?**
+**How is it tested / what needs manual review?**
 
-<!-- Describe anything the agent got wrong or that required human review -->
+`tests/test_agent.py` drives the loop offline with a scripted fake LLM client, so
+tool dispatch, state changes, error handling, and the `max_turns` guard are all
+verified without an API key or network. The real model output (tone, which
+optional tools it chooses) is what needs human review — an opt-in live smoke test
+(`test_agent_live_smoke`, skipped unless `ANTHROPIC_API_KEY` is set) exercises the
+full end-to-end path.
 
 ---
 

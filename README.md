@@ -112,6 +112,14 @@ The core recurrence contract: completing a daily task should produce a new, dist
 13.test_scheduler_flags_tasks_sharing_a_time_window:
 Two tasks in the same time window should always produce a non-empty calendar.conflicts list, and the conflict note should name the window (e.g., "morning"). This is the basic conflict-detection smoke test.
 
+### AI Assistant tests (`tests/test_agent.py`)
+
+These cover the agentic workflow (see "🤖 AI Assistant" below) and run **fully offline** — a scripted fake LLM client drives the agent loop, so no API key or network is needed:
+
+14. **Tool wrappers in isolation** — `add_task` attaches a Task to the right pet (and rejects unknown pets), `list_tasks` serializes and filters by status, `mark_task_done` completes a task and queues its recurring next occurrence, and `build_daily_plan` returns scheduled slots plus a same-window conflict.
+15. **Agent loop (mocked LLM)** — a scripted `add_task → end_turn` run mutates state and returns the reply; a `add_task → build_daily_plan → end_turn` run produces a populated plan; an unknown tool yields an `is_error` result without crashing; and a model that never stops hits the `max_turns` guard instead of looping forever.
+16. **Live smoke test (opt-in)** — `test_agent_live_smoke` runs the real agent end-to-end and is auto-skipped unless `ANTHROPIC_API_KEY` is set, so CI stays offline.
+
 Sample test output:
 
 ```
@@ -162,6 +170,39 @@ All scheduling logic lives in the `Calendar` class in `pawpal_system.py`; `Owner
 6. **Completed-task filtering** — Done tasks never consume budget or reappear in the plan; `all_tasks(status=...)` also supports pending/complete views.
 
 7. **Explainable reasoning log** — Every decision — budget check, each scheduled slot, skips, deferrals, conflicts — is recorded as a human-readable line, surfaced in both the CLI and the UI.
+
+## 🤖 AI Assistant (Agentic Workflow)
+
+Beyond the rule-based scheduler, PawPal+ includes an **agentic workflow** in
+[`pawpal_agent.py`](pawpal_agent.py): a natural-language assistant powered by
+Claude. You describe what you need — *"Add a 20-minute high-priority morning walk
+for Mochi and build my schedule"* — and a Claude agent calls **tools that wrap the
+existing `Owner`/`Pet`/`Task`/`Calendar` methods** in a loop until the request is
+done, then replies in plain English.
+
+| Piece | What it does |
+|-------|--------------|
+| `TOOLS` | Five tool definitions: `add_pet`, `add_task`, `list_tasks`, `mark_task_done`, `build_daily_plan` — each a thin wrapper over an existing scheduler method (no new planning logic). |
+| `PawPalAgent.run` | Runs the manual tool-use loop: call the model → execute any requested tools → feed results back → repeat until it stops (`end_turn`) or hits `max_turns`. Returns the reply + a transcript of tool calls. |
+| Streamlit **"🤖 Ask PawPal"** section | Sends your request to the agent over the current owner/pet and shows the reply plus what the assistant did. |
+
+The scheduler remains the single source of truth — the agent only *orchestrates*
+the existing logic through natural language.
+
+### Enabling it
+
+The assistant needs an Anthropic API key. Everything else in PawPal+ works
+without one.
+
+```bash
+# macOS / Linux
+export ANTHROPIC_API_KEY=sk-ant-...
+# Windows (PowerShell)
+$env:ANTHROPIC_API_KEY = "sk-ant-..."
+```
+
+Without a key, the app shows a hint and the assistant stays disabled; the
+scheduler, CLI, and all offline tests still run.
 
 ## 📸 Demo Walkthrough
 

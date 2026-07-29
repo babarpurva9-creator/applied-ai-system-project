@@ -1,0 +1,31 @@
+flowchart TD
+    User([Pet owner]) -->|"natural-language request"| Agent
+
+    subgraph AI["Agentic workflow (pawpal_agent.py)"]
+        Agent[PawPalAgent.run<br/>manual tool-use loop]
+        Claude{{Claude model<br/>claude-opus-5}}
+        Tools[["Tools:<br/>add_pet · add_task · list_tasks<br/>mark_task_done · build_daily_plan"]]
+        Agent -->|"messages + tools"| Claude
+        Claude -->|"tool_use"| Agent
+        Agent -->|"dispatch"| Tools
+        Tools -->|"tool_result"| Agent
+    end
+
+    subgraph Domain["Scheduler (pawpal_system.py)"]
+        Owner[Owner]
+        Pet[Pet]
+        Task[Task]
+        Calendar[Calendar]
+        Owner --> Pet --> Task
+        Owner --> Calendar
+        Calendar -->|schedules| Task
+    end
+
+    Tools -->|"wrap existing methods"| Owner
+    Tools --> Pet
+    Tools --> Task
+    Tools --> Calendar
+    Agent -->|"final reply + tool transcript"| User
+
+    UI[Streamlit UI · app.py] -->|"Ask PawPal box"| Agent
+    UI -->|"Generate schedule"| Calendar

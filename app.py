@@ -6,6 +6,7 @@ budget reasoning, recurrence) through professional Streamlit components.
 
 import streamlit as st
 from pawpal_system import Owner, Pet, Task, Calendar
+from pawpal_agent import PawPalAgent, api_key_available
 
 # ── Page config ───────────────────────────────────────────────────────────────
 st.set_page_config(page_title="PawPal+", page_icon="🐾", layout="centered")
@@ -251,3 +252,60 @@ if st.button("⚙️ Generate schedule", type="primary"):
                     st.info(line)
                 else:
                     st.write(line)
+
+# ── SECTION 4: Ask PawPal (AI Assistant / agentic workflow) ───────────────────
+st.divider()
+st.subheader("🤖 Ask PawPal (AI Assistant)")
+st.caption(
+    "Describe what you need in plain English — the assistant uses Claude to add "
+    "tasks, mark them done, and build your plan by calling the scheduler for you."
+)
+
+if not api_key_available():
+    st.info(
+        "Set the `ANTHROPIC_API_KEY` environment variable (or Streamlit secret) "
+        "to enable the AI assistant. The rest of the app works without it."
+    )
+else:
+    request = st.text_area(
+        "Your request",
+        placeholder="e.g. Add a 20-minute high-priority morning walk for "
+        "Mochi and build my schedule.",
+    )
+    if st.button("💬 Ask the assistant"):
+        if not request.strip():
+            st.warning("Type a request first.")
+        else:
+            owner = st.session_state.owner
+            pet = st.session_state.pet
+
+            # Sync the pet's tasks from the session-state list so the agent sees
+            # what the owner has already entered (pending, due today).
+            pet.activities = []
+            for t in st.session_state.tasks:
+                if t.get("status") == "complete" or t.get("due_in_days", 0) != 0:
+                    continue
+                pet.add_activity(Task(
+                    title=t["title"],
+                    duration_minutes=t["duration_minutes"],
+                    priority=t["priority"],
+                    preferred_time=t.get("preferred_time", ""),
+                    category=t.get("category", "general"),
+                    recurrence=t.get("recurrence"),
+                ))
+
+            with st.spinner("PawPal is thinking…"):
+                try:
+                    agent = PawPalAgent(owner)
+                    result = agent.run(request)
+                except Exception as exc:  # surface API/network errors cleanly
+                    st.error(f"The assistant hit an error: {exc}")
+                else:
+                    st.markdown("#### 💬 PawPal says")
+                    st.write(result.reply)
+
+                    if result.tool_calls:
+                        with st.expander("🔧 What the assistant did", expanded=False):
+                            for call in result.tool_calls:
+                                st.markdown(f"**{call['name']}**  `{call['input']}`")
+                                st.caption(call["result"])
