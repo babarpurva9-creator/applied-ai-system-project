@@ -1,145 +1,321 @@
-# PawPal+ (Module 2 Project)
+# 🐾 PawPal+ — A Pet-Care Planning Assistant
 
-You are building **PawPal+**, a Streamlit app that helps a pet owner plan care tasks for their pet.
+## Title and Summary
 
-## Scenario
+**PawPal+** helps a busy pet owner stay consistent with pet care. The owner enters
+their pets and care tasks (walks, feeding, meds, grooming, enrichment) along with
+constraints — how much time they have today, each task's priority, and preferred
+time of day — and PawPal+ produces a **prioritized daily plan and explains why it
+chose that plan**.
 
-A busy pet owner needs help staying consistent with pet care. They want an assistant that can:
+The project has two layers that work together:
 
-- Track pet care tasks (walks, feeding, meds, enrichment, grooming, etc.)
-- Consider constraints (time available, priority, owner preferences)
-- Produce a daily plan and explain why it chose that plan
+1. **A deterministic scheduler** (`pawpal_system.py`) — the `Calendar` engine does
+   priority-first budget selection, chronological layout, conflict detection, and
+   recurrence, recording a human-readable reason for every decision.
+2. **An AI agentic workflow** (`pawpal_agent.py`) — a natural-language "Ask PawPal"
+   assistant, powered by Claude, that lets the owner just *say* what they want
+   ("add a 20-minute morning walk for Mochi and build my plan") and calls the
+   scheduler's methods as tools to carry it out.
 
-Your job is to design the system first (UML), then implement the logic in Python, then connect it to the Streamlit UI.
+**Why it matters:** scheduling under real constraints (limited time, competing
+priorities, clashing windows) is exactly the kind of task people procrastinate on.
+PawPal+ removes the friction two ways — a reliable rule-based engine you can trust,
+plus a conversational front door for when typing into forms is too much work — and
+it always *explains itself* so the owner stays in control.
 
-## What you will build
+## Architecture Overview
 
-Your final app should:
+The full system diagram is in [`diagrams/architecture.mmd`](diagrams/architecture.mmd)
+(Mermaid). The class model is in [`diagrams/uml.mmd`](diagrams/uml.mmd). At a glance:
 
-- Let a user enter basic owner + pet info
-- Let a user add/edit tasks (duration + priority at minimum)
-- Generate a daily schedule/plan based on constraints and priorities
-- Display the plan clearly (and ideally explain the reasoning)
-- Include tests for the most important scheduling behaviors
+```
+                    ┌─────────────────────────────────────────────┐
+   Pet owner  ──►   │  Streamlit UI (app.py)                       │
+   (typing or       │   • forms: owner, pets, tasks, schedule      │
+    plain English)  │   • "🤖 Ask PawPal" box                      │
+                    └───────────────┬───────────────┬─────────────┘
+                                    │               │
+              "Generate schedule"   │               │  natural-language request
+                                    ▼               ▼
+                    ┌──────────────────┐   ┌──────────────────────────────┐
+                    │  Scheduler       │   │  Agentic workflow            │
+                    │  pawpal_system.py│◄──┤  pawpal_agent.py             │
+                    │                  │   │   PawPalAgent.run  ↔  Claude │
+                    │  Owner  Pet Task │   │   TOOLS: add_pet, add_task,  │
+                    │  Calendar        │   │   list_tasks, mark_task_done,│
+                    │  (build_plan…)   │   │   build_daily_plan           │
+                    └──────────────────┘   └──────────────────────────────┘
+```
 
-## Getting started
+- **`Owner`, `Pet`, `Task`** are plain data holders. **`Calendar`** holds *all* the
+  scheduling logic (`build_plan`, `sort_by_priority`, `sort_by_time`,
+  `_detect_conflicts`, `explain`).
+- **The agent adds no scheduling logic of its own.** Each of its five tools is a
+  thin wrapper over an existing `Owner`/`Pet`/`Task`/`Calendar` method, so the
+  scheduler remains the single source of truth. `PawPalAgent.run` runs a manual
+  tool-use loop: send the request to Claude → execute whatever tools it asks for →
+  feed the results back → repeat until the model finishes (`end_turn`) or a
+  `max_turns` safety cap is hit.
+- **Both entry points share the same domain objects**, so the deterministic UI path
+  and the AI path produce identical, explainable plans.
 
-### Setup
+## Setup Instructions
 
 ```bash
+# 1. Create and activate a virtual environment
 python -m venv .venv
-source .venv/bin/activate  # Windows: .venv\Scripts\activate
+source .venv/bin/activate          # Windows (PowerShell): .venv\Scripts\Activate.ps1
+
+# 2. Install dependencies (streamlit, pytest, anthropic)
 pip install -r requirements.txt
-```
 
-### Suggested workflow
-
-1. Read the scenario carefully and identify requirements and edge cases.
-2. Draft a UML diagram (classes, attributes, methods, relationships).
-3. Convert UML into Python class stubs (no logic yet).
-4. Implement scheduling logic in small increments.
-5. Add tests to verify key behaviors.
-6. Connect your logic to the Streamlit UI in `app.py`.
-7. Refine UML so it matches what you actually built.
-
-## 🖥️ Sample Output
-
-Paste a sample of your app's CLI or Streamlit output here so a reader can see what a generated plan looks like:
-
-```
-# e.g.:
-# Daily plan for Biscuit (Golden Retriever):
-#   08:00 — Morning walk (30 min) [priority: high]
-#   09:00 — Feeding (10 min) [priority: high]
-#   ...
-SAMPLE OUTPUT
-=============================================
-Planning 5 task(s) for Purva within a 120-minute budget, highest priority first.
-0:00-0:10: Feed Bruno (high priority, 10 min) — owner prefers morning
-0:10-0:40: Morning walk (high priority, 30 min) — owner prefers morning
-0:40-1:25: Vet appointment (high priority, 45 min) — owner prefers afternoon
-1:25-1:35: Feed Whiskers (medium priority, 10 min) — owner prefers evening
-1:35-1:55: Playtime (low priority, 20 min) — owner prefers evening
-Scheduled 5 of 5 task(s); 5 of 120 minutes left unused.
-=============================================
-```
-## 🧪 Testing PawPal+
-
-```bash
-# Run the full test suite:
+# 3. Run the tests (no API key needed — the live test auto-skips)
 pytest
 
-# Run with coverage:
-pytest --cov
-```
-# What is covered in each test:
-1. test_mark_complete_updates_status:
-A newly created task starts as "pending". After calling mark_complete(), it should flip to "complete" and is_complete() should return True.
+# 4a. Try the command-line demo
+python main.py
 
-2. test_adding_task_increases_pet_task_count:
-A pet starts with zero activities. Each call to add_activity() should grow the list by one — it's checking that tasks are actually being stored.
-
-3. test_add_activity_sets_pet_back_reference:
-When a task is added to a pet, the task itself should know which pet it belongs to (via a task.pet back-reference). This ensures the link goes both ways.
-
-4. test_all_tasks_filters_by_pet_and_status:
-Checks two filtering methods on an owner with multiple pets. tasks_for_pet(dog) should return only that dog's tasks. all_tasks(status="pending") should exclude anything already completed.
-
-test_plan_skips_completed_tasks:
-5. When building a calendar plan, completed tasks shouldn't be scheduled or consume any time budget — only pending tasks should appear in the slots.
-
-6. test_plan_orders_slots_by_time_of_day:
-Even if tasks are added in random order (evening before morning), the calendar should sort them chronologically. It also checks that the first slot's start time matches the owner's day_start_minutes.
-
-7. test_plan_detects_same_window_category_conflict:
-Two tasks in the same time window and same category (e.g., both "feeding" in the morning) should be flagged as a conflict in calendar.conflicts.
-
-8.test_future_recurring_occurrence_not_planned_today:
-Completing a daily task creates tomorrow's occurrence. Since that new task is due tomorrow, today's calendar plan should be empty — and the reasoning log should mention it was deferred.
-
-9. test_conflict_detected_even_when_task_cut_for_budget:
-If two tasks clash but only one fits in the time budget, the second gets cut — but the conflict should still be flagged anyway. Cutting a task doesn't silently hide the scheduling problem.
-
-10.test_invalid_recurrence_falls_back_to_none:
-Unrecognized recurrence strings (like "hourly") should normalize to None rather than causing errors. Known values like "daily" should pass through unchanged.
-
-11.test_sort_by_time_returns_chronological_order:
-Feeds sort_by_time() a deliberately scrambled list — night, untimed, morning, afternoon, evening — and expects them back in strict chronological order: morning → afternoon → evening → night, with untimed tasks always last.
-
-12.test_marking_daily_task_complete_creates_next_day_occurrence:
-The core recurrence contract: completing a daily task should produce a new, distinct task that is pending, due exactly one day from today, and has the same title/duration/recurrence as the original. It should also be auto-registered on the pet.
-
-13.test_scheduler_flags_tasks_sharing_a_time_window:
-Two tasks in the same time window should always produce a non-empty calendar.conflicts list, and the conflict note should name the window (e.g., "morning"). This is the basic conflict-detection smoke test.
-
-### AI Assistant tests (`tests/test_agent.py`)
-
-These cover the agentic workflow (see "🤖 AI Assistant" below) and run **fully offline** — a scripted fake LLM client drives the agent loop, so no API key or network is needed:
-
-14. **Tool wrappers in isolation** — `add_task` attaches a Task to the right pet (and rejects unknown pets), `list_tasks` serializes and filters by status, `mark_task_done` completes a task and queues its recurring next occurrence, and `build_daily_plan` returns scheduled slots plus a same-window conflict.
-15. **Agent loop (mocked LLM)** — a scripted `add_task → end_turn` run mutates state and returns the reply; a `add_task → build_daily_plan → end_turn` run produces a populated plan; an unknown tool yields an `is_error` result without crashing; and a model that never stops hits the `max_turns` guard instead of looping forever.
-16. **Live smoke test (opt-in)** — `test_agent_live_smoke` runs the real agent end-to-end and is auto-skipped unless `ANTHROPIC_API_KEY` is set, so CI stays offline.
-
-Sample test output:
-
-```
-# Paste your pytest output here
-================================================== test session starts ==================================================
-platform win32 -- Python 3.13.5, pytest-9.1.1, pluggy-1.6.0
-rootdir: C:\Users\Purva\OneDrive\Desktop\Codepath\ai110-module2show-pawpal-starter
-plugins: anyio-4.14.1
-collected 13 items                                                                                                       
-
-tests\test_pawpal.py .............                                                                                 [100%]
-
-================================================== 13 passed in 0.59s ===================================================
-
-Confidence Level: 5
+# 4b. Or launch the interactive app
+streamlit run app.py
 ```
 
-## 📐 Smarter Scheduling
+**Enabling the AI assistant (optional).** The "Ask PawPal" assistant needs an
+Anthropic API key; everything else works without one.
 
-All scheduling logic lives in the `Calendar` class in `pawpal_system.py`; `Owner`, `Pet`, and `Task` are plain data holders.
+```bash
+export ANTHROPIC_API_KEY=sk-ant-...          # macOS / Linux
+$env:ANTHROPIC_API_KEY = "sk-ant-..."        # Windows (PowerShell)
+```
+
+Without a key the app shows a hint and disables the assistant; the scheduler, CLI,
+and all offline tests still run.
+
+> **Windows console note:** `main.py` prints emoji. On the default Windows console
+> (cp1252) set `PYTHONUTF8=1` before running it (`$env:PYTHONUTF8=1; python main.py`)
+> so the emoji encode correctly.
+
+## Sample Interactions
+
+### Example 1 — Deterministic scheduler (real captured output from `python main.py`)
+
+Owner **Purva** has 120 minutes and 5 tasks due today totalling 135 minutes, with
+two `medical` tasks both set for the afternoon. PawPal+ fits what it can by
+priority, **flags the window clash**, and explains every decision:
+
+```
+TODAY'S SCHEDULE FOR PURVA
+=============================================
+Planning 5 task(s) due by 2026-07-29 for Purva within a 120-minute budget, highest priority first.
+Ignored 2 already-completed task(s).
+Deferred 1 task(s) not due until after 2026-07-29.
+Heads up: 5 tasks need 135 min but only 120 min are available — lower-priority tasks may be cut.
+Skipped 'Playtime' (20 min): only 5 min left in the budget.
+8:00-8:45: Vet appointment for Whiskers (high priority, 45 min) — owner prefers afternoon
+8:45-9:15: Grooming for Whiskers (medium priority, 30 min) — owner prefers afternoon
+9:15-9:25: Feed Whiskers for Whiskers (medium priority, 10 min) — owner prefers evening | repeats daily
+9:25-9:55: Evening walk for Bruno (medium priority, 30 min) — owner prefers evening | repeats weekly
+Conflict: 2 medical tasks ('Vet appointment', 'Grooming') all set for afternoon — they may collide.
+Scheduled 4 of 5 task(s); 5 of 120 minutes left unused.
+
+  ⚠️  CONFLICTS DETECTED:
+  →  2 medical tasks ('Vet appointment', 'Grooming') all set for afternoon — they may collide.
+```
+
+### Example 2 — AI assistant: add a task and build a plan
+
+**Input:** *"Add a 20-minute high-priority morning walk for Mochi, then build my
+plan."* (Mochi has a 60-minute budget.) The agent calls two tools; the tool-result
+strings below are produced by PawPal+ code, and the closing reply is representative
+of Claude's natural-language summary:
+
+```
+🔧 add_task   {pet_name: "Mochi", title: "Morning walk", duration_minutes: 20,
+               priority: "high", preferred_time: "morning"}
+   → Added task 'Morning walk' (20 min, high) for Mochi.
+
+🔧 build_daily_plan   {}
+   → { "plan": [ {"start": "8:00", "end": "8:20", "task": "Morning walk",
+                  "pet": "Mochi", "priority": "high"} ],
+       "conflicts": [] }
+
+💬 PawPal says:
+   Done! I scheduled Mochi's 20-minute morning walk for 8:00–8:20. That uses
+   20 of your 60 minutes with no conflicts — you've got plenty of room left. 🐾
+```
+
+### Example 3 — AI assistant: mark a task done and review what's left
+
+**Input:** *"Mochi already had breakfast — mark the feeding done and tell me
+what's still pending."*
+
+```
+🔧 mark_task_done   {pet_name: "Mochi", title: "Feed"}
+   → Marked 'Feed' done. Next daily occurrence queued for 2026-07-30.
+
+🔧 list_tasks   {status: "pending"}
+   → [ {"title": "Morning walk", "pet": "Mochi", "duration_minutes": 20,
+        "priority": "high", "preferred_time": "morning", "status": "pending"} ]
+
+💬 PawPal says:
+   Nice — I marked breakfast done and queued tomorrow's feeding automatically.
+   The only thing still pending today is Mochi's 20-minute morning walk.
+```
+
+> Examples 2–3 show the **exact tool calls and PawPal+-generated tool results**; the
+> assistant's final prose is representative (the model chooses its own wording each
+> run). Reproduce them live with an API key set and `streamlit run app.py`.
+
+## Design Decisions
+
+- **Keep all scheduling logic in one place (`Calendar`).** `Owner`/`Pet`/`Task` stay
+  as plain data holders so the planning rules live in a single, testable class.
+  *Trade-off:* `Calendar` is doing several jobs (selection, layout, conflicts,
+  explanation) rather than being split into smaller strategy objects — accepted for
+  a small project because it keeps the data flow obvious.
+- **Greedy priority-first selection over an optimal solver.** Tasks are filled
+  `high → medium → low` (shorter-first tiebreak) until the budget runs out. *Trade-off:*
+  a greedy fill can occasionally leave a better-packed combination on the table, but
+  it's simple, fast, and — crucially — **explainable**, which matters more here than
+  squeezing out the last few minutes.
+- **Explain every decision.** Budget checks, each scheduled slot, skips, deferrals,
+  and conflicts are all recorded as plain-English lines. This is what lets the owner
+  trust and correct the plan instead of treating it as a black box.
+- **Add AI as an orchestration layer, not a replacement.** The agent's tools wrap
+  existing methods and add no planning logic, so the AI can be wrong about *what to
+  do* but never about *how scheduling works* — the deterministic engine stays
+  authoritative. *Trade-off:* the assistant can't invent new scheduling behavior on
+  its own; that's intentional.
+- **Make the AI feature runnable and testable without a key.** The LLM client is
+  injected into `PawPalAgent`, and a real client is built lazily only when the agent
+  actually runs. That keeps `import pawpal_agent`, the CLI, and the whole test suite
+  working offline, and lets tests drive the agent loop with a scripted fake client.
+  *Trade-off:* a bit more plumbing than hard-coding `anthropic.Anthropic()`, well
+  worth it for offline CI.
+- **Manual tool-use loop instead of an SDK auto-runner.** Owning the loop makes the
+  control flow (tool dispatch, `is_error` results, the `max_turns` guard) explicit
+  and trivial to unit-test.
+
+## Testing Summary
+
+The suite has **23 tests across two files**, all passing (the one live test skips
+without an API key):
+
+```
+tests\test_agent.py .........s                                           [ 43%]
+tests\test_pawpal.py .............                                       [100%]
+======================== 22 passed, 1 skipped in 0.12s ========================
+```
+
+**Scheduler tests — `tests/test_pawpal.py` (13):** status/recurrence transitions,
+task storage and pet back-references, pet/status filtering, budget skipping,
+chronological ordering anchored to the day start, same-window conflict detection
+(including when a clashing task is cut for budget), due-date deferral of future
+recurrences, and recurrence-label normalization.
+
+**AI assistant tests — `tests/test_agent.py` (10, fully offline):**
+- **Tool wrappers in isolation** — `add_task` attaches to the right pet (and rejects
+  unknown pets), `list_tasks` serializes and filters by status, `mark_task_done`
+  completes a task and queues its recurring next occurrence, and `build_daily_plan`
+  returns scheduled slots plus a same-window conflict.
+- **Agent loop with a mocked LLM** — a scripted `add_task → end_turn` run mutates
+  state and returns the reply; a `add_task → build_daily_plan → end_turn` run
+  produces a populated plan; an unknown tool yields an `is_error` result without
+  crashing; and a model that never stops calling tools hits the `max_turns` guard
+  instead of looping forever.
+- **Opt-in live smoke test** — `test_agent_live_smoke` runs the real agent
+  end-to-end and is auto-skipped unless `ANTHROPIC_API_KEY` is set, so CI stays
+  offline.
+
+**What worked:** injecting a fake LLM client made the agentic workflow just as
+deterministically testable as the scheduler — every tool call, error path, and the
+loop's termination are verified without touching the network.
+
+**What didn't (and how it's handled):** the model's *natural-language reply* and
+*which optional tools it picks* are inherently non-deterministic, so those aren't
+asserted in the offline tests — the opt-in live test exists specifically to
+exercise that real behavior when a key is available. Separately, `main.py`'s emoji
+output can crash on the default Windows console (cp1252); the fix is documented in
+Setup (`PYTHONUTF8=1`).
+
+**What I learned:** designing for testability up front (an injectable client, a
+manual loop, tool wrappers that return plain strings) is what made an "AI feature"
+verifiable at all — the seams that make code testable are the same seams that keep
+the AI layer honest.
+
+## Reflection (Responsible AI)
+
+Building PawPal+ reinforced that the hard part of an AI system usually isn't the
+model call — it's the *boundary* around it. Wrapping the existing scheduler as tools
+forced a clean separation between "deciding what to do" (the LLM) and "knowing how
+scheduling works" (deterministic code), which made the system both more trustworthy
+and far easier to test. The explainable reasoning log turned out to matter as much
+as the plan itself: a schedule you can't question is a schedule you can't fix.
+
+### How I collaborated with AI
+
+I used an AI coding assistant as a design and implementation partner, not an
+autopilot. I drove the direction — choosing an *agentic workflow* over RAG or
+fine-tuning because the scheduler's methods already mapped cleanly onto tools — and
+used the AI to draft the tool definitions, the `PawPalAgent` loop, the offline test
+harness, and this documentation. For every suggestion I checked it against two
+questions: *does it keep the deterministic scheduler authoritative?* and *can I test
+it without an API key?* Anything that failed either test I changed. I also ran the
+code and the test suite myself to confirm behavior rather than trusting that
+generated code worked.
+
+### One helpful AI suggestion
+
+The most valuable suggestion was to **make the LLM client injectable and expose the
+agent's tools as thin wrappers that return plain strings**. Instead of the agent
+calling `anthropic.Anthropic()` directly and improvising scheduling logic, `PawPalAgent`
+accepts a `client` argument, and each tool just forwards to an existing
+`Owner`/`Pet`/`Task`/`Calendar` method. This one decision paid off twice: the
+deterministic engine stays the single source of truth (the model can be wrong about
+*what* to do but never about *how* scheduling works), and the whole agent loop became
+unit-testable offline — a scripted fake client drives it with zero network calls,
+which is why `tests/test_agent.py` runs in CI without a key.
+
+### One flawed AI suggestion
+
+An early version constructed the real Anthropic client eagerly (at import / in
+`__init__`). That looked fine but was a real mistake: it meant simply *importing*
+`pawpal_agent` — or running the test suite — would fail on any machine without
+`ANTHROPIC_API_KEY` set, defeating the whole point of offline testing. I caught it
+because `import pawpal_agent` and `pytest` errored out with no key, and fixed it by
+**building the client lazily** inside `run()` only when one wasn't injected. (A
+related honesty issue I corrected: draft docs were tempted to present the model's
+sample replies as *captured* transcripts — I relabeled them as *representative*,
+since the model's wording varies per run, and kept only the deterministic
+tool-result strings as literal output.)
+
+### System limitations
+
+- **Not veterinary advice.** PawPal+ organizes *when* to do tasks the owner defines;
+  it does not decide *what* care an animal actually needs. It should never be used for
+  medical, dosage, or safety-critical decisions.
+- **Non-determinism in the AI layer.** The assistant's wording and its choice of which
+  optional tools to call vary run-to-run; only the underlying scheduler is
+  deterministic and fully tested.
+- **Coarse time model.** `preferred_time` is a window (morning/afternoon/evening/
+  night), not a clock time, so conflict detection catches *window contention*, not
+  minute-level overlaps.
+- **Greedy, not optimal.** Priority-first budget filling is simple and explainable but
+  not guaranteed to be the best possible packing of tasks into the time budget.
+- **Privacy / dependency.** When the assistant is enabled, the request text and
+  pet/task details are sent to the Anthropic API — so don't enter sensitive personal
+  information — and it needs a network connection and an API key. Without a key the
+  assistant is disabled and the rest of PawPal+ still works fully offline.
+- **Not hardened for untrusted input.** The agent only ever executes the five
+  predefined tools (never arbitrary code), but it is designed for a single owner
+  planning their own day, not a multi-tenant or adversarial deployment.
+
+---
+
+## Appendix: Scheduler algorithms in detail
+
+All scheduling logic lives in the `Calendar` class in `pawpal_system.py`; `Owner`,
+`Pet`, and `Task` are plain data holders.
 
 | Feature | Method(s) | Notes |
 |---------|-----------|-------|
@@ -151,84 +327,33 @@ All scheduling logic lives in the `Calendar` class in `pawpal_system.py`; `Owner
 | Completed-task filtering | `build_plan`, `all_tasks` | Done tasks never consume budget or reappear. |
 | Explainable reasoning | `reasoning`, `explain` | Every decision is recorded as a human-readable line. |
 
-### Algorithms in detail
-
 1. **Priority-first budget selection** — A greedy fill: tasks are sorted by priority (`high → medium → low`, with shorter duration as a tiebreak), then added one at a time while they fit the owner's remaining `available_minutes`. The most important tasks win scarce time; anything that doesn't fit is recorded in the reasoning log rather than dropped silently.
-
 2. **Sorting by time of day** — A multi-key sort on `(time window, priority, duration)`. Windows order as `morning → afternoon → evening → night`; tasks with no `preferred_time` always sort last (`UNTIMED_RANK`). Selected tasks are then laid out **back-to-back** from the owner's `day_start_minutes`, so slots read as real clock times (e.g. `8:00–8:20`).
+3. **Conflict warnings** — Tasks are grouped by `preferred_time` window, then flagged for **same-category collisions** (two+ tasks of the same category in one window) and **preferred-window overload** (more than two tasks stacked into a window the owner prefers). Because `preferred_time` is a coarse window and tasks are placed back-to-back, this detects *window contention* rather than minute-level overlap. Conflicts are computed over **all** due-today tasks — including ones cut for budget — so a real clash isn't hidden by trimming.
+4. **Daily / weekly recurrence** — Completing a recurring task auto-generates its next occurrence (`daily` → tomorrow, `weekly` → +7 days), copying title/duration/priority/time/category, starting `pending`, and attaching to the pet. One-off tasks return `None`.
+5. **Due-date deferral** — Only tasks `due_date <= for_date` (default today) are planned, so a freshly created tomorrow occurrence stays out of today's plan.
+6. **Completed-task filtering** — Done tasks never consume budget or reappear; `all_tasks(status=...)` supports pending/complete views.
+7. **Explainable reasoning log** — Every decision is recorded as a human-readable line, surfaced in both the CLI and the UI.
 
-3. **Conflict warnings** — Tasks are grouped by `preferred_time` window, then flagged in two cases:
-   - **Same-category collision** — two or more tasks of the same category in one window (e.g. two `feeding` tasks both set to `morning`).
-   - **Preferred-window overload** — more than two tasks stacked into a window the owner explicitly prefers.
-
-   Because `preferred_time` is a coarse window (not a clock time) and tasks are placed back-to-back, this detects *window contention* rather than minute-level overlap. Conflicts are computed over **all** due-today tasks — including ones cut for budget — so a real clash isn't hidden by trimming.
-
-4. **Daily / weekly recurrence** — Completing a recurring task auto-generates its next occurrence: `daily` → due tomorrow, `weekly` → due in seven days. The new task copies the original's title, duration, priority, time, and category, starts `pending`, and (if a pet is passed) attaches itself to that pet automatically. One-off tasks return `None`.
-
-5. **Due-date deferral** — Only tasks `due_date <= for_date` (default today) are planned, so a freshly created tomorrow occurrence stays out of today's plan. Deferred counts are surfaced in the reasoning.
-
-6. **Completed-task filtering** — Done tasks never consume budget or reappear in the plan; `all_tasks(status=...)` also supports pending/complete views.
-
-7. **Explainable reasoning log** — Every decision — budget check, each scheduled slot, skips, deferrals, conflicts — is recorded as a human-readable line, surfaced in both the CLI and the UI.
-
-## 🤖 AI Assistant (Agentic Workflow)
-
-Beyond the rule-based scheduler, PawPal+ includes an **agentic workflow** in
-[`pawpal_agent.py`](pawpal_agent.py): a natural-language assistant powered by
-Claude. You describe what you need — *"Add a 20-minute high-priority morning walk
-for Mochi and build my schedule"* — and a Claude agent calls **tools that wrap the
-existing `Owner`/`Pet`/`Task`/`Calendar` methods** in a loop until the request is
-done, then replies in plain English.
-
-| Piece | What it does |
-|-------|--------------|
-| `TOOLS` | Five tool definitions: `add_pet`, `add_task`, `list_tasks`, `mark_task_done`, `build_daily_plan` — each a thin wrapper over an existing scheduler method (no new planning logic). |
-| `PawPalAgent.run` | Runs the manual tool-use loop: call the model → execute any requested tools → feed results back → repeat until it stops (`end_turn`) or hits `max_turns`. Returns the reply + a transcript of tool calls. |
-| Streamlit **"🤖 Ask PawPal"** section | Sends your request to the agent over the current owner/pet and shows the reply plus what the assistant did. |
-
-The scheduler remains the single source of truth — the agent only *orchestrates*
-the existing logic through natural language.
-
-### Enabling it
-
-The assistant needs an Anthropic API key. Everything else in PawPal+ works
-without one.
-
-```bash
-# macOS / Linux
-export ANTHROPIC_API_KEY=sk-ant-...
-# Windows (PowerShell)
-$env:ANTHROPIC_API_KEY = "sk-ant-..."
-```
-
-Without a key, the app shows a hint and the assistant stays disabled; the
-scheduler, CLI, and all offline tests still run.
-
-## 📸 Demo Walkthrough
+## Appendix: Demo walkthrough
 
 ### CLI demo — `main.py`
 
-Run `python main.py`. It builds owner **Purva** (120 min, prefers morning/evening) with two pets, **Bruno** (dog) and **Whiskers** (cat), and adds seven tasks **deliberately out of order** to exercise the algorithms:
-
-1. **Sort by time** — prints all tasks reordered `morning → afternoon → evening → night`, with the untimed *Playtime* last, proving the chronological sort.
-2. **Pending filter** — lists only not-yet-done tasks.
-3. **Completed filter** — lists *Morning walk*, which was marked done during setup.
-4. **Filter by pet** — shows only Bruno's tasks with status.
-5. **Recurrence** — marks daily *Feed Bruno* complete and prints the auto-created next occurrence due **tomorrow**.
-6. **Full schedule + conflicts** — runs `build_plan` and prints `explain()`. The two `afternoon`/`medical` tasks (*Vet appointment* + *Grooming*) trigger a **conflict warning**.
+Builds owner **Purva** (120 min, prefers morning/evening) with pets **Bruno** (dog)
+and **Whiskers** (cat) and seven tasks added **deliberately out of order** to
+exercise sorting, filtering, recurrence, and conflict detection, then prints the
+plan via `explain()` (see Example 1 above for the real output).
 
 ### Interactive demo — `app.py` (Streamlit)
 
-Run `streamlit run app.py`.
+1. **Owner & Pet** — set name, available minutes, pet, species, and day-start hour.
+2. **Add tasks** — a form captures title, duration, category, priority, preferred
+   time, and repeat; tasks persist in `session_state`.
+3. **Task list** — **Mark done** completes a task and queues the next occurrence for
+   daily/weekly tasks.
+4. **Generate schedule** — renders conflict warnings first, then metrics + a
+   time-ordered table, tasks cut for budget, and the full "Why this plan" log.
+5. **🤖 Ask PawPal** — type a plain-English request; the agent adds tasks / builds
+   the plan and shows its reply plus a transcript of what it did (needs an API key).
 
-1. **Owner & Pet** — set name, available minutes, pet, species, and day-start hour (which anchors slot clock times).
-2. **Add tasks** — a form captures title, duration, category, priority, preferred time, and repeat (none/daily/weekly). Tasks persist in `session_state`.
-3. **Task list** — shows each task; **Mark done** completes it and, for daily/weekly tasks, queues the next occurrence as *upcoming* (`in 1d` / `in 7d`) — the UI mirror of `Task.mark_complete`.
-4. **Generate schedule** — builds the plan from tasks due today and renders, in order:
-   - **Conflict warnings first** — each window clash in its own expander with a remediation tip.
-   - **Metrics + schedule table** — tasks scheduled, minutes used/remaining, and the plan sorted by time of day.
-   - **Tasks cut for budget** — anything skipped, with a tip to add time.
-   - **"Why this plan"** — the full color-coded reasoning log.
-
-**Screenshot or video** *(optional)*: <!-- Insert a screenshot or link to a demo video here -->
-![alt text](image.png)
+**Screenshot:** ![PawPal+ Streamlit UI](image.png)
